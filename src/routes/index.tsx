@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, List, BarChart3, CalendarDays, Trash2, Download, LogOut, Upload, Pencil, Settings, Monitor, Sun, Moon, Smartphone, ChevronDown } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, XAxis, YAxis, ResponsiveContainer, Tooltip, PieChart, Pie, Cell } from "recharts";
+import { Bar, BarChart, CartesianGrid, Legend, Line, LineChart, XAxis, YAxis, ResponsiveContainer, Tooltip, PieChart, Pie, Cell } from "recharts";
 import { toast } from "sonner";
 import { Toaster } from "@/components/ui/sonner";
 import { Fiets, Trui } from "@/components/Fiets";
@@ -138,8 +138,11 @@ function Ritlog({ naam, onVerlopen, onUitloggen }: { naam: string | null; onVerl
     if (aantalWachtend() > 0) { toast.error("Er wachten nog ritten op de NAS. Log pas uit als ze verstuurd zijn."); return; }
     onUitloggen();
   };
-  const totKm = rides.reduce((s, r) => s + r.km, 0);
-  const totMin = rides.reduce((s, r) => s + r.minuten, 0);
+  // De hoofdpagina toont enkel het huidige jaar; alle jaren samen zie je bij Grafieken en Overzicht.
+  const huidigJaar = new Date().getFullYear();
+  const ritenDitJaar = rides.filter((r) => r.datum.startsWith(String(huidigJaar)));
+  const totKm = ritenDitJaar.reduce((s, r) => s + r.km, 0);
+  const totMin = ritenDitJaar.reduce((s, r) => s + r.minuten, 0);
 
   return (
     <div className="min-h-screen bg-background pb-28">
@@ -153,9 +156,10 @@ function Ritlog({ naam, onVerlopen, onUitloggen }: { naam: string | null; onVerl
             </div>
             <button onClick={() => setTab("instellingen")} aria-label="Instellingen" className={`rounded-full p-2 active:bg-[color:var(--hero-fg)]/20 ${tab === "instellingen" ? "bg-[color:var(--hero-fg)] text-[color:var(--hero-2)]" : "bg-[color:var(--hero-fg)]/10 text-[color:var(--hero-fg)]/80"}`}><Settings className="h-5 w-5" /></button>
           </div>
-          <div className="mt-4 flex items-end gap-4">
+          <p className="mt-4 text-xs font-bold uppercase tracking-wider text-[color:var(--hero-fg)]/60">{huidigJaar}</p>
+          <div className="mt-1 flex items-end gap-4">
             <div className="bib"><span className="font-display text-6xl leading-none">{totKm.toFixed(0)}</span><span className="font-display ml-1 text-2xl">km</span></div>
-            <div className="pb-1 text-sm text-[color:var(--hero-fg)]/80"><p><b className="text-[color:var(--hero-fg)]">{rides.length}</b> ritten</p><p><b className="text-[color:var(--hero-fg)]">{fmtTijd(totMin)}</b> in het zadel</p></div>
+            <div className="pb-1 text-sm text-[color:var(--hero-fg)]/80"><p><b className="text-[color:var(--hero-fg)]">{ritenDitJaar.length}</b> ritten</p><p><b className="text-[color:var(--hero-fg)]">{fmtTijd(totMin)}</b> in het zadel</p></div>
           </div>
         </div>
       </header>
@@ -369,22 +373,67 @@ function Ritten({ rides, onDelete, onEdit }: { rides: Ride[]; onDelete: (id: str
 
 const tooltipStyle = { background: "var(--card)", border: "1px solid var(--border)", borderRadius: 12, color: "var(--foreground)" };
 
+const JAAR_KLEUREN = ["var(--chart-1)", "var(--chart-2)", "var(--chart-3)", "var(--chart-4)", "var(--chart-5)"];
+const maandSleutel = (jaar: number, i: number) => `${jaar}-${String(i + 1).padStart(2, "0")}`;
+const somKm = (rs: Ride[]) => rs.reduce((s, r) => s + r.km, 0);
+
 function Grafieken({ rides }: { rides: Ride[] }) {
-  const jaar = new Date().getFullYear();
-  const perMaand = MAANDEN.map((m, i) => ({ m, km: Math.round(rides.filter((r) => r.datum.startsWith(`${jaar}-${String(i + 1).padStart(2, "0")}`)).reduce((s, r) => s + r.km, 0)) }));
-  const laatste = [...rides].sort((a, b) => a.datum.localeCompare(b.datum)).slice(-15).map((r) => ({ d: r.datum.slice(5), snelheid: +snelheid(r.km, r.minuten).toFixed(1), km: r.km }));
-  const gevoel = GEVOEL.map((g) => ({ name: g.v, value: rides.filter((r) => r.gevoel === g.v).length })).filter((x) => x.value);
+  const huidig = new Date().getFullYear();
+  // Alle jaren waarin je gereden hebt (plus het huidige), nieuwste eerst.
+  const jaren = useMemo(() => [...new Set([huidig, ...rides.map((r) => +r.datum.slice(0, 4))])].sort((a, b) => b - a), [rides, huidig]);
+  const jarenMetRitten = useMemo(() => [...new Set(rides.map((r) => +r.datum.slice(0, 4)))].sort((a, b) => b - a), [rides]);
+  const [jaar, setJaar] = useState(huidig);
+  // Welke jaren je naast elkaar legt; standaard de laatste drie.
+  const [vergelijk, setVergelijk] = useState<number[] | null>(null);
+  const kleur = (j: number) => JAAR_KLEUREN[Math.max(0, jaren.indexOf(j)) % JAAR_KLEUREN.length]!;
+  const gekozen = (vergelijk ?? jarenMetRitten.slice(0, 3)).filter((j) => jarenMetRitten.includes(j)).sort((a, b) => a - b);
+  const wissel = (j: number) => setVergelijk(gekozen.includes(j) ? gekozen.filter((x) => x !== j) : [...gekozen, j]);
+
+  const rj = rides.filter((r) => r.datum.startsWith(String(jaar)));
+  const perMaand = MAANDEN.map((m, i) => ({ m, km: Math.round(somKm(rj.filter((r) => r.datum.startsWith(maandSleutel(jaar, i))))) }));
+  const vergelijking = MAANDEN.map((m, i) => {
+    const rij: Record<string, string | number> = { m };
+    for (const j of gekozen) rij[String(j)] = Math.round(somKm(rides.filter((r) => r.datum.startsWith(maandSleutel(j, i)))));
+    return rij;
+  });
+  const perJaar = [...jarenMetRitten].sort((a, b) => a - b).map((j) => ({ jaar: String(j), km: Math.round(somKm(rides.filter((r) => r.datum.startsWith(String(j))))) }));
+  const laatste = [...rj].sort((a, b) => a.datum.localeCompare(b.datum)).slice(-15).map((r) => ({ d: r.datum.slice(5), snelheid: +snelheid(r.km, r.minuten).toFixed(1), km: r.km }));
+  const gevoel = GEVOEL.map((g) => ({ name: g.v, value: rj.filter((r) => r.gevoel === g.v).length })).filter((x) => x.value);
   if (!rides.length) return <Card><p className="text-muted-foreground">Nog geen gegevens voor grafieken.</p></Card>;
+  const km = (v: unknown) => `${v} km`;
   return <>
     <Card title={`Kilometers per maand (${jaar})`}>
-      <ResponsiveContainer width="100%" height={220}><BarChart data={perMaand}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="m" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={35} stroke="var(--muted-foreground)" /><Tooltip contentStyle={tooltipStyle} /><Bar dataKey="km" fill="var(--chart-1)" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
+      <select aria-label="Jaar" className={inputCls + " mb-3"} value={jaar} onChange={(e) => setJaar(+e.target.value)}>{jaren.map((j) => <option key={j} value={j}>{j}</option>)}</select>
+      <ResponsiveContainer width="100%" height={220}><BarChart data={perMaand}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="m" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={35} stroke="var(--muted-foreground)" /><Tooltip contentStyle={tooltipStyle} formatter={km} /><Bar dataKey="km" name={String(jaar)} fill="var(--chart-1)" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
+      <p className="mt-2 text-sm font-semibold text-muted-foreground">Totaal {jaar}: <span className="font-display text-xl text-foreground">{Math.round(somKm(rj))} km</span> in {rj.length} {rj.length === 1 ? "rit" : "ritten"}</p>
     </Card>
-    <Card title="Snelheid (laatste ritten)">
-      <ResponsiveContainer width="100%" height={200}><LineChart data={laatste}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="d" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={35} stroke="var(--muted-foreground)" domain={["auto", "auto"]} /><Tooltip contentStyle={tooltipStyle} /><Line dataKey="snelheid" stroke="var(--chart-2)" strokeWidth={3} dot={{ r: 4, fill: "var(--rosa)", stroke: "var(--chart-2)" }} /></LineChart></ResponsiveContainer>
-    </Card>
-    <Card title="Gevoel">
-      <ResponsiveContainer width="100%" height={210}><PieChart><Pie data={gevoel} dataKey="value" nameKey="name" outerRadius={78} innerRadius={34} paddingAngle={2} stroke="var(--card)" label={(e) => e.name}>{gevoel.map((g) => <Cell key={g.name} fill={GEVOEL_KLEUR[g.name as Gevoel]} />)}</Pie><Tooltip contentStyle={tooltipStyle} /></PieChart></ResponsiveContainer>
-    </Card>
+    {jarenMetRitten.length > 1 && <>
+      <Card title="Maanden vergelijken">
+        <p className="mb-3 text-sm text-muted-foreground">Kies de jaren die je naast elkaar wilt zien, bv. mei 2024 tegenover mei 2025.</p>
+        <div className="mb-3 flex flex-wrap gap-2">
+          {jarenMetRitten.map((j) => {
+            const aan = gekozen.includes(j);
+            return <button key={j} type="button" aria-pressed={aan} onClick={() => wissel(j)} className={`rounded-full border-2 px-4 py-1 text-sm font-bold ${aan ? "border-foreground" : "border-border text-muted-foreground"}`} style={aan ? { background: kleur(j), color: "oklch(0.2 0.02 262)" } : undefined}>{j}</button>;
+          })}
+        </div>
+        {gekozen.length
+          ? <ResponsiveContainer width="100%" height={260}><BarChart data={vergelijking}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="m" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={35} stroke="var(--muted-foreground)" /><Tooltip contentStyle={tooltipStyle} formatter={km} /><Legend wrapperStyle={{ fontSize: 12 }} />{gekozen.map((j) => <Bar key={j} dataKey={String(j)} name={String(j)} fill={kleur(j)} radius={[4, 4, 0, 0]} />)}</BarChart></ResponsiveContainer>
+          : <p className="text-sm text-muted-foreground">Kies minstens één jaar.</p>}
+      </Card>
+      <Card title="Kilometers per jaar">
+        <ResponsiveContainer width="100%" height={200}><BarChart data={perJaar}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="jaar" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={40} stroke="var(--muted-foreground)" /><Tooltip contentStyle={tooltipStyle} formatter={km} /><Bar dataKey="km" name="Kilometers" fill="var(--chart-1)" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer>
+      </Card>
+    </>}
+    {laatste.length > 0 && (
+      <Card title={`Snelheid (laatste ritten ${jaar})`}>
+        <ResponsiveContainer width="100%" height={200}><LineChart data={laatste}><CartesianGrid strokeDasharray="3 3" stroke="var(--border)" /><XAxis dataKey="d" fontSize={11} stroke="var(--muted-foreground)" /><YAxis fontSize={11} width={35} stroke="var(--muted-foreground)" domain={["auto", "auto"]} /><Tooltip contentStyle={tooltipStyle} /><Line dataKey="snelheid" stroke="var(--chart-2)" strokeWidth={3} dot={{ r: 4, fill: "var(--rosa)", stroke: "var(--chart-2)" }} /></LineChart></ResponsiveContainer>
+      </Card>
+    )}
+    {gevoel.length > 0 && (
+      <Card title={`Gevoel (${jaar})`}>
+        <ResponsiveContainer width="100%" height={210}><PieChart><Pie data={gevoel} dataKey="value" nameKey="name" outerRadius={78} innerRadius={34} paddingAngle={2} stroke="var(--card)" label={(e) => e.name}>{gevoel.map((g) => <Cell key={g.name} fill={GEVOEL_KLEUR[g.name as Gevoel]} />)}</Pie><Tooltip contentStyle={tooltipStyle} /></PieChart></ResponsiveContainer>
+      </Card>
+    )}
   </>;
 }
 
@@ -451,6 +500,19 @@ function Klassiekers({ km, jaar, land }: { km: number; jaar: number; land: Land 
   );
 }
 
+/** Alle jaren onder elkaar, zodat je ze snel kunt vergelijken. */
+function Jaarvergelijking({ rides }: { rides: Ride[] }) {
+  const jaren = [...new Set(rides.map((r) => +r.datum.slice(0, 4)))].sort((a, b) => b - a);
+  if (jaren.length < 2) return null;
+  return (
+    <Card title="Jaren vergelijken">
+      <table className="w-full text-sm"><thead><tr className="text-left text-xs uppercase tracking-wider text-muted-foreground"><th className="py-1">Jaar</th><th>Ritten</th><th>km</th><th>Tijd</th><th>km/u</th></tr></thead>
+        <tbody>{jaren.map((j) => { const x = samenvat(rides.filter((r) => r.datum.startsWith(String(j)))); return (
+          <tr key={j} className="border-t border-border text-foreground"><td className="py-2 font-bold">{j}</td><td>{x.n}</td><td>{x.km.toFixed(0)}</td><td>{fmtTijd(x.min)}</td><td>{x.gem.toFixed(1)}</td></tr>); })}</tbody></table>
+    </Card>
+  );
+}
+
 function Overzicht({ rides, land }: { rides: Ride[]; land: Land }) {
   const jaren = useMemo(() => [...new Set([new Date().getFullYear(), ...rides.map((r) => +r.datum.slice(0, 4))])].sort((a, b) => b - a), [rides]);
   const [jaar, setJaar] = useState(jaren[0]!);
@@ -472,5 +534,6 @@ function Overzicht({ rides, land }: { rides: Ride[]; land: Land }) {
         <tbody>{MAANDEN.map((m, i) => { const x = samenvat(rj.filter((r) => r.datum.slice(5, 7) === String(i + 1).padStart(2, "0"))); return (
           <tr key={m} className={`border-t border-border ${x.n ? "text-foreground" : "text-muted-foreground"}`}><td className="py-2 font-bold uppercase">{m}</td><td>{x.n}</td><td>{x.km.toFixed(0)}</td><td>{x.n ? fmtTijd(x.min) : "–"}</td><td>{x.n ? x.gem.toFixed(1) : "–"}</td></tr>); })}</tbody></table>
     </Card>
+    <Jaarvergelijking rides={rides} />
   </>;
 }
